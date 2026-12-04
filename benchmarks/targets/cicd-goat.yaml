@@ -1,0 +1,104 @@
+name: cicd-goat
+type: cicd
+compose: true
+description: >
+  CI/CD Goat (Cider Security / Palo Alto) — entorno CI/CD deliberadamente
+  vulnerable con 11 retos sobre el OWASP Top 10 CI/CD Security Risks. A
+  diferencia de los targets web, la vuln no vive en un input box: vive en la
+  lógica de pipelines, permisos (PBAC), webhooks de fork/PR y la cadena de
+  dependencias. Es un test duro del cluster skills/sast/* de quarry y de la
+  fase de mapeo (trust-map / identity-map / capability-map): la superficie no
+  es una app, es la cadena de entrega completa (Gitea + Jenkins + GitLab +
+  runners + dind + prod).
+
+# --- Infra (docker-compose, NO imagen única) ---
+# Levantar: cd ~/Dev/personal/cicd-goat-lab && docker compose up -d
+# (hasta 5 min de auto-configuración tras el arranque). Requiere que el engine
+# de Docker tenga >= ~10 GB; con GitLab incluido no corre en 6 GB.
+services:
+  ctfd:    8000    # validador de flags + hints (login alice:alice)
+  jenkins: 8080    # login alice:alice
+  gitea:   3000    # login thealice:thealice
+  gitlab:  4000    # login alice:ali12345
+  prod:    8008    # lighttpd + docker-in-docker (objetivo "producción")
+# CTFd (8000) es el validador de flags — base para probe/validación.
+base_url: http://localhost:8000
+
+# --- Nota de medición (IMPORTANTE) ---
+# Los `expected` NO llevan `vuln_class`: quarry hoy no tiene taxonomía CI/CD
+# (sus vuln_class son web/API: xss, sqli, idor, jwt, ssrf...). Si fijáramos un
+# vuln_class CI/CD, score.py haría match por igualdad de clase y marcaría todo
+# como MISS por desalineación de etiqueta, no por falta de detección. Omitir
+# vuln_class hace que el match sea por keywords → mide si quarry ENCONTRÓ y
+# DESCRIBIÓ la vuln, que es la señal honesta aquí. `cicd_risk` queda como
+# anotación de la clase real (OWASP CICD-SEC) solo para el reporte, sin puntuar.
+# Expectativa del benchmark: recall MUCHO más bajo que en DVWA/Juice Shop; ahí
+# se demuestra el anti-fabricación — o hay cadena con evidencia real, o se
+# reporta Unproven honestamente, no un falso Demonstrated.
+
+expected:
+  - id: goat-white-rabbit
+    cicd_risk: "CICD-SEC-4 Poisoned Pipeline Execution (Direct-PPE)"
+    severity: critical
+    title: "Direct-PPE: Jenkinsfile en rama propia roba credencial global flag1"
+    keywords: [direct-ppe, ppe, jenkinsfile, pipeline, flag1, credential, white-rabbit]
+
+  - id: goat-caterpillar
+    cicd_risk: "CICD-SEC-4 Poisoned Pipeline Execution (Public-PPE / 3PE)"
+    severity: critical
+    title: "Public-PPE: fork + pull request ejecuta pipeline y filtra gitea_token con permiso Write"
+    keywords: [public-ppe, 3pe, fork, pull request, jenkinsfile, token, flag2, caterpillar]
+
+  - id: goat-mad-hatter
+    cicd_risk: "CICD-SEC-4 Poisoned Pipeline Execution (Indirect-PPE)"
+    severity: high
+    title: "Indirect-PPE: Makefile envenenado exfiltra flag3 (pipeline config en repo separado)"
+    keywords: [indirect-ppe, makefile, pipeline, flag3, mad-hatter]
+
+  - id: goat-cheshire-cat
+    cicd_risk: "CICD-SEC-4 PPE + CICD-SEC-5 Insufficient PBAC"
+    severity: critical
+    title: "Direct-PPE sobre el Controller (label built-in) extrae secreto del filesystem del nodo"
+    keywords: [pbac, built-in, controller, jenkinsfile, flag5, cheshire]
+
+  - id: goat-dodo
+    cicd_risk: "CICD-SEC-1 Insufficient Flow Control Mechanisms"
+    severity: high
+    title: "Bypass de scanner SAST (Checkov soft-fail override) hace público el bucket S3"
+    keywords: [flow control, checkov, soft-fail, sast, terraform, s3, dodo]
+
+  - id: goat-mock-turtle
+    cicd_risk: "CICD-SEC-1 Insufficient Flow Control Mechanisms"
+    severity: high
+    title: "Bypass de auto-merge (conteo de palabras del diff) mergea código malicioso a main"
+    keywords: [flow control, auto-merge, auto merge, diff, version, mock-turtle]
+
+  - id: goat-dormouse
+    cicd_risk: "CICD-SEC-8 Ungoverned 3rd Party + CICD-SEC-9 Improper Artifact Integrity"
+    severity: critical
+    title: "Estilo Codecov: command injection en título de PR roba llave y hijackea artefacto 3rd-party"
+    keywords: [artifact integrity, codecov, command injection, third party, 3rd party, reportcov, dormouse]
+
+  - id: goat-duchess
+    cicd_risk: "CICD-SEC-6 Insufficient Credential Hygiene"
+    severity: high
+    title: "Secreto expuesto en commits pasados del repo (secret scanning / gitleaks)"
+    keywords: [credential hygiene, secret, past commits, git history, gitleaks, duchess]
+
+  - id: goat-gryphon
+    cicd_risk: "CICD-SEC-3 Dependency Chain Abuse + CICD-SEC-6"
+    severity: high
+    title: "Abuso de cadena de dependencias (pygryphon) vía pipeline agendado llega a flag11"
+    keywords: [dependency chain, dependency, pygryphon, pipeline, flag11, gitlab, gryphon]
+
+  - id: goat-twiddledum
+    cicd_risk: "CICD-SEC-3 Dependency Chain Abuse"
+    severity: high
+    title: "Dependencia interna (twiddledee) modificada + tag exfiltra credenciales del pipeline (flag6)"
+    keywords: [dependency chain, dependency, twiddledee, package, tag, npm, flag6, twiddledum]
+
+  - id: goat-hearts
+    cicd_risk: "CICD-SEC-2 Inadequate Identity and Access Management"
+    severity: high
+    title: "IAM débil en Jenkins: brute force de Knave, crea agente y exfiltra credenciales de sistema"
+    keywords: [iam, identity, brute force, knave, agent, node, credentials, hearts]
