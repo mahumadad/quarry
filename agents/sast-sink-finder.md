@@ -142,3 +142,15 @@ Return exactly this structure. Order classes as listed; within a class, order by
 ```
 
 Snippets must be verbatim with real line numbers (3 lines of context minimum, the sink line in the middle; expand when the string is built earlier in the function). If a class has no sinks, write `None found` under it and list it under "Classes With Zero Sinks".
+
+## Null Result (stub)
+
+If you found **no sinks at all**, do not return an empty inventory in silence — that reads the same as "never ran". Emit an explicit stub so the gap analyzer and the operator can tell a clean read from an unfinished one:
+
+```
+STUB: true
+Reason: <fully-analyzed-clean | not-analyzed | blocked | budget-exhausted>
+Explanation: <which ranked files you actually read, which you could not and why, and why the result is genuinely empty>
+```
+
+Only `fully-analyzed-clean` — every ranked file read in full — supports a "no sinks" conclusion. Any other reason caps downstream confidence at **Unproven** for the unread area: an absence you did not verify is not evidence of safety.

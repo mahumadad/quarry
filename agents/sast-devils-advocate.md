@@ -129,3 +129,15 @@ Ordered by final severity; this is the list that continues to dynamic validation
 ```
 
 Be concise in each review but never omit the code reference supporting a verdict. If you disagree with a `SANITIZED` or `NOT_USER_CONTROLLED` verdict, include it in the review tables even though it is outside the `EXPLOITABLE` set. Omissions here become unreported vulnerabilities.
+
+## Null Result (stub)
+
+If **no finding survives review** — every `EXPLOITABLE` trace was knocked down to a weaker verdict and you raised nothing new — do not return an empty final list in silence. A rejected-everything pass and a skipped pass look the same to the operator; make the difference explicit:
+
+```
+STUB: true
+Reason: <fully-analyzed-clean | not-analyzed | blocked | budget-exhausted>
+Explanation: <how many traces you re-read, why each was rejected, and whether you are confident the rejections are correct>
+```
+
+Only `fully-analyzed-clean` — every `EXPLOITABLE` trace independently re-read and genuinely refuted — supports an empty final list. Any other reason caps confidence at **Unproven** for the un-reviewed traces: silently dropping a real vulnerability is the one failure this stage exists to prevent.

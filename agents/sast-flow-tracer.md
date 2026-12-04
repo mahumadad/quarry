@@ -136,3 +136,15 @@ Return one block per sink, in the same order as the sink inventory, then a summa
 ```
 
 Keep chains minimal but complete: every hop between source and sink, none skipped. For sinks reachable from several sources, give one block per distinct source-to-sink path or list the additional paths under "Other paths to this sink" with their own verdict if it differs.
+
+## Null Result (stub)
+
+If **no sink produced an `EXPLOITABLE` or `NEEDS_DYNAMIC_VERIFICATION` verdict** — everything traced to `SANITIZED` or `NOT_USER_CONTROLLED` — do not let the summary read as blank. Emit an explicit stub so the devil's advocate and the operator can tell a verified-clean result from an unfinished pass:
+
+```
+STUB: true
+Reason: <fully-analyzed-clean | not-analyzed | blocked | budget-exhausted>
+Explanation: <how many sinks you traced to a source, which you left untraced and why, and why no exploitable path remains>
+```
+
+Only `fully-analyzed-clean` — every sink traced to a source and every control checked on every path — supports a "nothing exploitable" conclusion. Any other reason caps downstream confidence at **Unproven** for the untraced sinks; list them under "Untraced Sinks" regardless. An absence you did not verify is not evidence of safety.

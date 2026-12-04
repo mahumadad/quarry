@@ -111,3 +111,15 @@ Return exactly this structure:
 ```
 
 Keep IDs stable and sequential. Order entry points by file, then by line. Do not summarize several routes into one entry; every route or handler gets its own entry.
+
+## Null Result (stub)
+
+If you mapped **no entry points**, do not return an empty inventory in silence — for most codebases that means the mapping failed, not that the app has no attack surface. Emit an explicit stub:
+
+```
+STUB: true
+Reason: <fully-analyzed-clean | not-analyzed | blocked | budget-exhausted>
+Explanation: <which frameworks/routers you searched for, which directories you covered, and why no entry point was found>
+```
+
+Only `fully-analyzed-clean` supports a genuine "no entry points" conclusion (rare — e.g. a pure library). Any other reason caps downstream confidence at **Unproven**: the flow tracer cannot anchor sources to entry points you never found, so an empty map there is a gap, not a clean bill.

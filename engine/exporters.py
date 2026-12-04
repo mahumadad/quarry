@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .findings import FindingsStore, FindingStatus
-from .redaction import redact, redact_text
+from .redaction import redact, redact_text, neutralize, neutralize_untrusted
 from .storage import atomic_write_bytes
 
 
@@ -84,7 +84,7 @@ def to_sarif(store: FindingsStore, tool_name: str = "quarry",
                 "remediation": f.remediation,
             },
         })
-    return redact({
+    return neutralize(redact({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
         "runs": [{
@@ -97,13 +97,13 @@ def to_sarif(store: FindingsStore, tool_name: str = "quarry",
             },
             "results": results,
         }],
-    })
+    }))
 
 
 def to_json(store: FindingsStore, include_all: bool = False) -> dict:
     """Ticket-ready JSON: one object per finding, flat, automation-friendly."""
     findings = _exportable(store, include_all)
-    return redact({
+    return neutralize(redact({
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "count": len(findings),
         "findings": [{
@@ -125,7 +125,7 @@ def to_json(store: FindingsStore, include_all: bool = False) -> dict:
             "epss_score": f.metadata.get("epss_score"),
             "cisa_kev": f.metadata.get("cisa_kev", False),
         } for f in findings],
-    })
+    }))
 
 
 def to_csv(store: FindingsStore, include_all: bool = False) -> str:
@@ -137,7 +137,7 @@ def to_csv(store: FindingsStore, include_all: bool = False) -> str:
     for f in findings:
         writer.writerow([f.id, f.title, f.severity, f.cvss_score, f.vuln_class,
                          ";".join(f.cwe), f.target_asset, f.status, f.evidence_tag])
-    return redact_text(buf.getvalue())
+    return neutralize_untrusted(redact_text(buf.getvalue()))
 
 
 def export(store: FindingsStore, fmt: str, out_path: str,

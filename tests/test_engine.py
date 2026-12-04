@@ -67,9 +67,9 @@ def test_knowledge():
     d = tempfile.mkdtemp()
     kb = KnowledgeBase(Path(d) / "kb.json")
     kb.record(TechniqueRecord(technique="decimal-ip", vuln_class="ssrf",
-                              stack=["nginx"], outcome="worked"))
+                              stack=["nginx"], outcome="worked", basis_run="F-AAA001"))
     kb.record(TechniqueRecord(technique="decimal-ip", vuln_class="ssrf",
-                              stack=["nginx"], outcome="worked"))
+                              stack=["nginx"], outcome="worked", basis_run="F-AAA001"))
     worked = kb.what_worked(stack=["nginx"], vuln_class="ssrf")
     assert len(worked) == 1 and worked[0].times_seen == 2
     assert not kb.what_failed(stack=["nginx"])

@@ -9,7 +9,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from engine.redaction import redact, redact_text
+from engine.redaction import redact, redact_text, neutralize, neutralize_untrusted
+from engine.knowledge import KnowledgeBase, TechniqueRecord
+from engine.budget import BudgetTracker, BudgetManager
 from engine.tracing import DecisionTracer
 from engine.checkpoint import CheckpointManager
 from engine.leads import Lead, LeadsStore, LeadStatus
@@ -44,6 +46,126 @@ def test_redact_nested():
     result = redact({"headers": {"Authorization": "Bearer abc123"}, "data": "ok"})
     assert "[REDACTED]" in result["headers"]["Authorization"]
     assert result["data"] == "ok"
+
+
+def test_neutralize_bidi_override():
+    # RLO (U+202E) is the Trojan-Source reorder character.
+    result = neutralize_untrusted("admin‮ evil")
+    assert "‮" not in result
+    assert "<U+202E>" in result
+
+
+def test_neutralize_zero_width_and_bom():
+    result = neutralize_untrusted("pay​load﻿")
+    assert "​" not in result and "﻿" not in result
+    assert "<U+200B>" in result and "<U+FEFF>" in result
+
+
+def test_neutralize_preserves_normal_whitespace():
+    original = "line1\n\tline2\r\nplain text 123"
+    assert neutralize_untrusted(original) == original
+
+
+def test_neutralize_recursive():
+    result = neutralize({"title": "x‮y", "items": ["ok", "z​z"]})
+    assert result["title"] == "x<U+202E>y"
+    assert result["items"] == ["ok", "z<U+200B>z"]
+    assert result["items"][0] == "ok"
+
+
+def test_exporters_neutralize_attacker_title():
+    from engine.findings import FindingsStore, Finding
+    from engine.exporters import to_json
+    store = FindingsStore(audit_dir=tempfile.mkdtemp())
+    store.add(Finding(title="SQLi in login‮ rotcejni",
+                      severity="high", vuln_class="sql-injection"))
+    out = to_json(store, include_all=True)
+    dumped = json.dumps(out)
+    assert "‮" not in dumped
+    assert "<U+202E>" in dumped
+
+
+# --- Knowledge memory: evidence gate + death conditions (LoupeFactory lesson 1) ---
+
+def _kb():
+    return KnowledgeBase(Path(tempfile.mkdtemp()) / "kb.json")
+
+
+def test_knowledge_rejects_positive_without_basis():
+    kb = _kb()
+    try:
+        kb.record(TechniqueRecord(technique="jwt-alg-none", vuln_class="auth",
+                                  stack=["express"], outcome="worked"))
+        assert False, "positive outcome without basis_run must be refused"
+    except ValueError:
+        pass
+
+
+def test_knowledge_accepts_positive_with_basis():
+    kb = _kb()
+    kb.record(TechniqueRecord(technique="jwt-alg-none", vuln_class="auth",
+                              stack=["express"], outcome="worked", basis_run="F-001"))
+    worked = kb.what_worked(stack=["express"], vuln_class="auth")
+    assert len(worked) == 1 and worked[0].technique == "jwt-alg-none"
+
+
+def test_knowledge_blocked_without_basis_ok():
+    kb = _kb()
+    kb.record(TechniqueRecord(technique="x", vuln_class="ssrf",
+                              stack=["nginx"], outcome="blocked"))
+    assert len(kb.what_failed(stack=["nginx"])) == 1
+
+
+def test_knowledge_contradiction_supersedes_worked():
+    kb = _kb()
+    kb.record(TechniqueRecord(technique="decimal-ip", vuln_class="ssrf",
+                              stack=["nginx"], waf="cloudflare",
+                              outcome="worked", basis_run="F-010"))
+    assert len(kb.what_worked(stack=["nginx"], vuln_class="ssrf")) == 1
+    # A later run shows the same technique now blocked on the same context.
+    kb.record(TechniqueRecord(technique="decimal-ip", vuln_class="ssrf",
+                              stack=["nginx"], waf="cloudflare", outcome="blocked"))
+    # The stale 'worked' must no longer be served as a prior.
+    assert kb.what_worked(stack=["nginx"], vuln_class="ssrf") == []
+    assert len(kb.what_failed(stack=["nginx"], waf="cloudflare")) == 1
+
+
+def test_knowledge_suggest_hides_superseded():
+    kb = _kb()
+    kb.record(TechniqueRecord(technique="t1", vuln_class="xss", stack=["react"],
+                              outcome="worked", basis_run="F-020"))
+    kb.record(TechniqueRecord(technique="t1", vuln_class="xss", stack=["react"],
+                              outcome="blocked"))
+    sug = kb.suggest_for_context("xss", ["react"])
+    assert all(r["technique"] != "t1" for r in sug["recommended"])
+
+
+# --- Budget: per-category call accounting (LoupeFactory lesson 2/3) ---
+
+def test_budget_rejects_unknown_category():
+    t = BudgetTracker(phase="hunting")
+    try:
+        t.record_call("nmap", category="bogus")
+        assert False, "unknown category must raise"
+    except ValueError:
+        pass
+
+
+def test_budget_category_counts_and_ratio():
+    bm = BudgetManager(audit_dir=tempfile.mkdtemp())
+    bm.record_call("hunting", "curl https://t/", category="on_target")
+    bm.record_call("hunting", "jq .", category="analysis")
+    bm.record_call("hunting", "write notes", category="overhead")
+    roi = bm.roi_summary()
+    assert roi["calls_by_category"] == {"on_target": 1, "analysis": 1, "overhead": 1}
+    assert abs(roi["on_target_ratio"] - (1 / 3)) < 1e-9
+
+
+def test_budget_default_category_backward_compatible():
+    t = BudgetTracker(phase="recon")
+    out = t.record_call("nmap -sV")
+    assert out["used"] == 1
+    assert t.calls_by_category == {"uncategorized": 1}
 
 
 def test_tracing_tool_choice_and_summary():
