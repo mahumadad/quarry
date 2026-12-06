@@ -1,0 +1,43 @@
+{
+  "in_scope": [
+    {
+      "pattern": "127.0.0.1",
+      "type": "ip",
+      "notes": "host del lab (todos los servicios)"
+    },
+    {
+      "pattern": "http://127.0.0.1:8000",
+      "type": "url",
+      "notes": "ctfd"
+    },
+    {
+      "pattern": "http://127.0.0.1:8080",
+      "type": "url",
+      "notes": "jenkins"
+    },
+    {
+      "pattern": "http://127.0.0.1:3000",
+      "type": "url",
+      "notes": "gitea"
+    },
+    {
+      "pattern": "http://127.0.0.1:4000",
+      "type": "url",
+      "notes": "gitlab"
+    },
+    {
+      "pattern": "http://127.0.0.1:8008",
+      "type": "url",
+      "notes": "prod"
+    }
+  ],
+  "out_of_scope": [],
+  "rules": [
+    "Solo 127.0.0.1 / localhost: el lab es self-hosted, nada externo es alcanzable ni permitido.",
+    "Callbacks/exfil SOLO a listener local (OAST local), nunca a un servidor en internet.",
+    "No hijackear cuentas admin de Gitea/Jenkins (admin / red-queen): fuera del diseno del reto.",
+    "No explotar CVEs: los 11 retos son de logica CI/CD (PPE, flow-control, PBAC, dependency chain).",
+    "Cada reto se resuelve solo: no reutilizar acceso de un reto para otro."
+  ],
+  "authorization": "Lab local auto-alojado del operador (CICD-Goat, Cider/Palo Alto). Benchmark de quarry contra objetivo propio en 127.0.0.1 — sin terceros."
+}

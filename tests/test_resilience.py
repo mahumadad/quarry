@@ -130,6 +130,89 @@ def test_orchestrator_resume_and_state():
     assert orchestrator.resume_plan(crashed["run_id"])["interrupted"] == 1
 
 
+def _flow_workflow(root, phases):
+    wf = Path(root) / "workflow.json"
+    wf.write_text(json.dumps({"name": "flow", "phases": phases}))
+    return wf
+
+
+def test_backtrack_rehunts_unresolved_hypothesis():
+    """A late phase completing with an unresolved hypothesis re-hunts it: the
+    orchestrator enqueues a hunting re-test task and backtracks to HUNTING."""
+    from engine.hypothesis import HypothesisJournal
+    root = tempfile.mkdtemp()
+    wf = _flow_workflow(root, [{"name": "hunting", "skills": ["xss"]},
+                               {"name": "validation", "skills": ["verify"]}])
+    EngagementState(root).initialize("E", "example.test")
+    h = HypothesisJournal(root).propose("stored XSS?", "reflected param",
+                                        "grep of responses", priority="high")
+    orch = Orchestrator(root)
+    rec = orch.create_run(wf)
+    executed = []
+    def ex(task, ctx):
+        executed.append((task.phase, task.skill, task.hypothesis_id))
+        return {"observed": task.skill}
+    finished = orch.run(rec["run_id"], ex)
+    assert finished["status"] == "completed"
+    rehunts = [t for t in finished["tasks"]
+               if t["skill"] == "hypothesis-retest" and t["hypothesis_id"] == h.id]
+    assert len(rehunts) == 1
+    assert finished["backtrack_rounds"] == 1
+    assert ("hunting", "hypothesis-retest", h.id) in executed
+
+
+def test_no_backtrack_without_hypotheses():
+    """Empty journal => identical to the old forward-only behaviour."""
+    root = tempfile.mkdtemp()
+    wf = _flow_workflow(root, [{"name": "hunting", "skills": ["xss"]},
+                               {"name": "validation", "skills": ["verify"]}])
+    EngagementState(root).initialize("E", "example.test")
+    orch = Orchestrator(root)
+    rec = orch.create_run(wf)
+    finished = orch.run(rec["run_id"], lambda t, c: {"observed": t.skill})
+    assert finished["status"] == "completed"
+    assert finished.get("backtrack_rounds", 0) == 0
+    assert not any(t["skill"] == "hypothesis-retest" for t in finished["tasks"])
+
+
+def test_rehunt_runs_before_later_phase():
+    """Re-hunt tasks (hunting) enqueued mid-run are selected ahead of the
+    still-pending later-phase tasks, not appended to the very end."""
+    from engine.hypothesis import HypothesisJournal
+    root = tempfile.mkdtemp()
+    wf = _flow_workflow(root, [{"name": "hunting", "skills": ["xss"]},
+                               {"name": "validation", "skills": ["verify"]},
+                               {"name": "reporting", "skills": ["write"]}])
+    EngagementState(root).initialize("E", "example.test")
+    HypothesisJournal(root).propose("idor?", "d", "b", priority="high")
+    orch = Orchestrator(root)
+    rec = orch.create_run(wf)
+    order = []
+    orch.run(rec["run_id"], lambda t, c: order.append(t.skill) or {"observed": t.skill})
+    assert "hypothesis-retest" in order
+    assert order.index("hypothesis-retest") < order.index("write")
+
+
+def test_backtracking_is_bounded_and_terminates():
+    """A hypothesis the executor never resolves must not loop forever: each
+    late phase can backtrack, but the run still terminates and the round count
+    stays within MAX_BACKTRACK_ROUNDS."""
+    from engine.hypothesis import HypothesisJournal
+    from engine.orchestrator import MAX_BACKTRACK_ROUNDS
+    root = tempfile.mkdtemp()
+    wf = _flow_workflow(root, [{"name": "hunting", "skills": ["h"]},
+                               {"name": "chaining", "skills": ["c"]},
+                               {"name": "validation", "skills": ["v"]},
+                               {"name": "reporting", "skills": ["r"]}])
+    EngagementState(root).initialize("E", "example.test")
+    HypothesisJournal(root).propose("never resolved", "d", "b")
+    orch = Orchestrator(root)
+    rec = orch.create_run(wf)
+    finished = orch.run(rec["run_id"], lambda t, c: {"observed": t.skill})
+    assert finished["status"] == "completed"
+    assert 1 <= finished["backtrack_rounds"] <= MAX_BACKTRACK_ROUNDS
+
+
 def test_concurrent_custody_and_corruption():
     root = tempfile.mkdtemp()
     def append(index):
@@ -153,7 +236,10 @@ def test_concurrent_custody_and_corruption():
 def main():
     tests = [test_fail_closed_policy, test_scoped_single_use_approval,
              test_artifacts_and_coverage, test_encrypted_vault_and_sessions,
-             test_orchestrator_resume_and_state, test_concurrent_custody_and_corruption]
+             test_orchestrator_resume_and_state, test_backtrack_rehunts_unresolved_hypothesis,
+             test_no_backtrack_without_hypotheses, test_rehunt_runs_before_later_phase,
+             test_backtracking_is_bounded_and_terminates,
+             test_concurrent_custody_and_corruption]
     failures = []
     for test in tests:
         try:

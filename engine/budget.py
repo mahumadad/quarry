@@ -29,6 +29,13 @@ HARD_TIMEOUT_SECONDS = 1200  # 20 minutes
 MAX_IDENTICAL_RETRIES = 3
 WARN_THRESHOLD = 0.8  # warn at 80% budget
 
+# Where a tool call spent effort. Lets the engine measure how much of a run
+# actually touched the target vs. analysis/overhead (the "17% on target"
+# metric). "uncategorized" is the default so existing callers keep working;
+# an unknown label is refused rather than silently miscounted.
+CALL_CATEGORIES = ("on_target", "analysis", "overhead")
+_ALLOWED_CATEGORIES = set(CALL_CATEGORIES) | {"uncategorized"}
+
 
 @dataclass
 class BudgetTracker:
@@ -36,6 +43,7 @@ class BudgetTracker:
     limit: int = 0
     used: int = 0
     identical_commands: dict = field(default_factory=dict)
+    calls_by_category: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
     def __post_init__(self):
@@ -50,11 +58,20 @@ class BudgetTracker:
     def usage_ratio(self) -> float:
         return self.used / self.limit if self.limit > 0 else 1.0
 
-    def record_call(self, command: str) -> dict:
-        """Record a tool call. Returns status dict with warnings."""
+    def record_call(self, command: str, category: str = "uncategorized") -> dict:
+        """Record a tool call. Returns status dict with warnings.
+
+        ``category`` is one of CALL_CATEGORIES (or "uncategorized"); an unknown
+        label is refused so the on-target metric is never quietly skewed.
+        """
+        if category not in _ALLOWED_CATEGORIES:
+            raise ValueError(
+                f"Unknown call category '{category}'. "
+                f"Use one of {CALL_CATEGORIES} or 'uncategorized'.")
         self.used += 1
         cmd_key = command.strip()[:200]
         self.identical_commands[cmd_key] = self.identical_commands.get(cmd_key, 0) + 1
+        self.calls_by_category[category] = self.calls_by_category.get(category, 0) + 1
 
         result = {
             "allowed": True,
@@ -110,9 +127,10 @@ class BudgetManager:
             self._trackers[phase] = BudgetTracker(phase=phase)
         return self._trackers[phase]
 
-    def record_call(self, phase: str, command: str) -> dict:
+    def record_call(self, phase: str, command: str,
+                    category: str = "uncategorized") -> dict:
         tracker = self.get_tracker(phase)
-        result = tracker.record_call(command)
+        result = tracker.record_call(command, category=category)
         self._save()
         return result
 
@@ -141,13 +159,22 @@ class BudgetManager:
             getattr(t, "token_cost", {}).get("output", 0)
             for t in self._trackers.values()
         )
+        by_category: dict[str, int] = {}
+        for t in self._trackers.values():
+            for cat, n in t.calls_by_category.items():
+                by_category[cat] = by_category.get(cat, 0) + n
+        on_target = by_category.get("on_target", 0)
+        on_target_ratio = on_target / total_calls if total_calls else 0.0
         return {
             "total_tool_calls": total_calls,
             "total_input_tokens": total_input,
             "total_output_tokens": total_output,
+            "calls_by_category": by_category,
+            "on_target_ratio": on_target_ratio,
             "by_phase": {
                 phase: {
                     "calls": t.used,
+                    "calls_by_category": dict(t.calls_by_category),
                     "tokens": getattr(t, "token_cost", {}),
                 }
                 for phase, t in self._trackers.items()

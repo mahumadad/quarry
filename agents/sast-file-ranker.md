@@ -106,3 +106,15 @@ Return exactly this structure (Markdown, no extra prose before it):
 ```
 
 Reasons must name the specific signals and point values. Keep each reasons cell on one line.
+
+## Null Result (stub)
+
+If you ranked **no files** — the repository was unreadable, empty, or entirely out of scope — do not return an empty ranking in silence, or the whole pipeline downstream starves without knowing why. Emit an explicit stub:
+
+```
+STUB: true
+Reason: <fully-analyzed-clean | not-analyzed | blocked | budget-exhausted>
+Explanation: <what the repo contained, what you excluded and why, and why nothing ranked>
+```
+
+`fully-analyzed-clean` here means only that no in-scope source files exist (e.g. docs-only repo). Any other reason — clone failed, files too large, scope unclear — caps every downstream stage at **Unproven**, because they analyze what you rank: an empty ranking you did not verify is a blocked run, not a clean one.

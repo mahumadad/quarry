@@ -297,7 +297,8 @@ def verify_and_record(
     ))
     if anomaly:
         store.set_evidence_tag(finding_id, EvidenceTag.DEMONSTRATED,
-                               reason="three_gate: {}".format(verdict.reason))
+                               reason="three_gate: {}".format(verdict.reason),
+                               verified=True)
         # Advance only from DETECTED; a no-op if already further along.
         if store.get(finding_id).status == FindingStatus.DETECTED.value:
             store.update_status(finding_id, FindingStatus.CONFIRMED,

@@ -132,3 +132,15 @@ Return exactly this structure:
 ```
 
 Finish with a short "Recommended second pass" list: the top 5 gaps the orchestrator should send back into the pipeline, in order, each with the agent to run and the exact input (files or IDs).
+
+## Null Result (stub)
+
+If you found **no gaps** — coverage looks complete and every zero-class is believable — do not return an empty analysis in silence, because "no gaps found" and "did not analyze coverage" look identical downstream. Emit an explicit stub:
+
+```
+STUB: true
+Reason: <fully-analyzed-clean | not-analyzed | blocked | budget-exhausted>
+Explanation: <which coverage checks you ran, which classes you confirmed believable-zero, and why you judge coverage complete>
+```
+
+Only `fully-analyzed-clean` — every mandatory class checked against what the earlier stages produced — supports "no gaps". Any other reason caps confidence at **Unproven**: a gap analysis you did not finish is itself the largest gap.

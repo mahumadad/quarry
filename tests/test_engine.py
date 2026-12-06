@@ -67,9 +67,9 @@ def test_knowledge():
     d = tempfile.mkdtemp()
     kb = KnowledgeBase(Path(d) / "kb.json")
     kb.record(TechniqueRecord(technique="decimal-ip", vuln_class="ssrf",
-                              stack=["nginx"], outcome="worked"))
+                              stack=["nginx"], outcome="worked", basis_run="F-AAA001"))
     kb.record(TechniqueRecord(technique="decimal-ip", vuln_class="ssrf",
-                              stack=["nginx"], outcome="worked"))
+                              stack=["nginx"], outcome="worked", basis_run="F-AAA001"))
     worked = kb.what_worked(stack=["nginx"], vuln_class="ssrf")
     assert len(worked) == 1 and worked[0].times_seen == 2
     assert not kb.what_failed(stack=["nginx"])
@@ -119,6 +119,7 @@ def test_exporters():
     f = Finding(title="IDOR en invoices", vuln_class="idor", severity="high",
                 cvss_score=7.1, cvss_vector="CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
                 target_asset="https://{target}/api/invoices",
+                impact="User B reads user A's invoices",
                 evidence_tag=EvidenceTag.DEMONSTRATED.value,
                 steps_to_reproduce=["GET /api/invoices/42 as user B returns user A's invoice"])
     store.add(f)
@@ -169,6 +170,102 @@ def test_validated_requires_rebuttal_accepted():
     store._findings[f.id] = f
     store._save()
     assert store.update_status(f.id, FindingStatus.VALIDATED)
+
+
+def _make_validated(d, *, impact="User B reads user A's invoices",
+                    cvss="CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"):
+    """Drive a finding through the runtime path to VALIDATED. impact may be
+    left empty on purpose to exercise the report gate."""
+    from engine.findings import (FindingsStore, Finding, FindingStatus,
+                                  Evidence, EvidenceTag)
+    store = FindingsStore(d)
+    f = Finding(title="IDOR en invoices", vuln_class="idor", severity="high",
+                cvss_score=7.1, cvss_vector=cvss, impact=impact,
+                evidence_tag=EvidenceTag.DEMONSTRATED.value,
+                steps_to_reproduce=["GET /api/invoices/42 as user B returns A's"])
+    store.add(f)
+    store.add_evidence(f.id, Evidence(type="request_response",
+                                      content="GET /api/invoices/42 -> 200",
+                                      tag=EvidenceTag.DEMONSTRATED.value))
+    store.update_status(f.id, FindingStatus.CONFIRMED)
+    g = store.get(f.id)
+    g.rebuttal_result = "ACCEPTED"
+    store._findings[g.id] = g
+    store._save()
+    store.update_status(f.id, FindingStatus.VALIDATED)
+    return store, f.id
+
+
+def test_reported_requires_report_ready():
+    """REPORTED is gated in code: a validated finding missing impact cannot be
+    reported until the gap is filled."""
+    from engine.findings import FindingStatus
+    import pytest
+    store, fid = _make_validated(tempfile.mkdtemp(), impact="")
+    with pytest.raises(ValueError, match="impact"):
+        store.update_status(fid, FindingStatus.REPORTED)
+    g = store.get(fid)
+    g.impact = "User B reads user A's invoices"
+    store._findings[fid] = g
+    store._save()
+    assert store.update_status(fid, FindingStatus.REPORTED)
+
+
+def test_reported_blocked_on_tampered_evidence():
+    """Evidence tampered after hashing must block the REPORTED transition."""
+    from engine.findings import FindingStatus
+    import pytest
+    store, fid = _make_validated(tempfile.mkdtemp())
+    g = store.get(fid)
+    g.evidence[0]["content"] = "TAMPERED after the hash was computed"
+    store._findings[fid] = g
+    store._save()
+    with pytest.raises(ValueError, match="tamper"):
+        store.update_status(fid, FindingStatus.REPORTED)
+
+
+def test_export_excludes_not_report_ready():
+    """Machine exports must drop a validated-but-incomplete finding."""
+    from engine.exporters import to_json
+    store, fid = _make_validated(tempfile.mkdtemp(), impact="")
+    assert to_json(store)["count"] == 0
+    g = store.get(fid)
+    g.impact = "real impact statement"
+    store._findings[fid] = g
+    store._save()
+    assert to_json(store)["count"] == 1
+
+
+def test_set_evidence_tag_demonstrated_requires_verified():
+    """Promoting to 'demonstrated' without a passing verification is refused;
+    the three_gate path passes verified=True."""
+    from engine.findings import (FindingsStore, Finding, EvidenceTag)
+    import pytest
+    store = FindingsStore(tempfile.mkdtemp())
+    f = Finding(title="x", vuln_class="idor")
+    store.add(f)
+    with pytest.raises(ValueError, match="verif"):
+        store.set_evidence_tag(f.id, EvidenceTag.DEMONSTRATED)
+    assert store.set_evidence_tag(f.id, EvidenceTag.INFERRED)
+    assert store.set_evidence_tag(f.id, EvidenceTag.DEMONSTRATED, verified=True)
+
+
+def test_doctor_flags_reported_finding_not_report_ready():
+    """doctor() surfaces a REPORTED finding that bypassed the code gate
+    (e.g. legacy data) and is not actually report-ready."""
+    from engine.findings import FindingsStore, Finding, FindingStatus
+    from engine.orchestrator import Orchestrator
+    d = tempfile.mkdtemp()
+    store = FindingsStore(d)
+    f = Finding(title="legacy", vuln_class="idor",
+                status=FindingStatus.REPORTED.value,  # never passed update_status
+                evidence=[{"type": "tool_output", "content": "boom"}])
+    store._findings[f.id] = f
+    store._save()
+    report = Orchestrator(d).doctor()
+    assert report["ok"] is False
+    assert any(i["type"] == "reported_finding_not_report_ready"
+               for i in report["issues"])
 
 
 def test_timeguard():

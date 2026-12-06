@@ -78,3 +78,17 @@ def test_router_keeps_suggestions_first_then_weight():
     rest = out[1:]
     assert rest.index("hunt/rce") < rest.index("hunt/sqli") or \
         class_weight("rce") >= class_weight("sqli")
+
+
+def test_router_observation_reranks_within_bucket():
+    # An observation re-orders a bucket by lexical relevance: the observed
+    # class leads even when its bounty weight is lower. Without an observation
+    # the ordering stays pure-weight (backward compatible).
+    r = _FixedRouter(["hunt/clickjacking", "hunt/rce"])
+    base = r.get_hunt_priority(coverage_gaps=[], brain_suggestions=[])
+    assert base[0] == "hunt/rce"
+    out = r.get_hunt_priority(
+        coverage_gaps=[], brain_suggestions=[],
+        observation="clickjacking via missing X-Frame-Options, UI redress and frame busting",
+    )
+    assert out[0] == "hunt/clickjacking"
