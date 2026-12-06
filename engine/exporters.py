@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .findings import FindingsStore, FindingStatus
 from .redaction import redact, redact_text, neutralize, neutralize_untrusted
+from .report_gate import is_report_ready
 from .storage import atomic_write_bytes
 
 
@@ -39,7 +40,9 @@ def _exportable(store: FindingsStore, include_all: bool = False):
     if include_all:
         return findings
     return [f for f in findings
-            if f.status in EXPORTABLE_STATUSES and f.evidence]
+            if f.status in EXPORTABLE_STATUSES
+            and is_report_ready(f)
+            and not store.verify_evidence_integrity(f.id)]
 
 
 def to_sarif(store: FindingsStore, tool_name: str = "quarry",

@@ -274,6 +274,22 @@ class Orchestrator:
             issues.append({"type": "artifact_integrity", "detail": artifacts})
         if not custody["intact"]:
             issues.append({"type": "custody_integrity", "detail": custody})
+        try:
+            from .findings import FindingsStore, FindingStatus
+            from .report_gate import check_finding
+        except ImportError:
+            from findings import FindingsStore, FindingStatus
+            from report_gate import check_finding
+        reportable = {FindingStatus.VALIDATED.value, FindingStatus.REPORTED.value}
+        for f in FindingsStore(self.audit_dir).list_by_status():
+            if f.status in reportable and not f.evidence:
+                issues.append({"type": "finding_without_evidence",
+                               "finding_id": f.id})
+            elif f.status == FindingStatus.REPORTED.value:
+                gaps = check_finding(f)
+                if gaps:
+                    issues.append({"type": "reported_finding_not_report_ready",
+                                   "finding_id": f.id, "gaps": gaps})
         return {"ok": not issues, "issues": issues, "artifacts": artifacts, "custody": custody}
 
     def latest_run(self) -> dict | None:

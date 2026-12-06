@@ -21,9 +21,11 @@ from pathlib import Path
 try:
     from .custody import CustodyLog
     from .storage import atomic_write_json, engagement_lock, read_json
+    from .report_gate import check_finding
 except ImportError:
     from custody import CustodyLog
     from storage import atomic_write_json, engagement_lock, read_json
+    from report_gate import check_finding
 
 
 HUNT_MODE_SEVERITY_GATES = {
@@ -188,6 +190,16 @@ class FindingsStore:
                     raise ValueError(
                         f"Cannot validate {finding_id}: rebuttal_result is "
                         f"'{f.rebuttal_result}', must be 'ACCEPTED'")
+            if new_status == FindingStatus.REPORTED:
+                gaps = check_finding(f)
+                if gaps:
+                    raise ValueError(
+                        f"Cannot report {finding_id}: " + "; ".join(gaps))
+                tampered = self.verify_evidence_integrity(finding_id)
+                if tampered:
+                    raise ValueError(
+                        f"Cannot report {finding_id}: tampered evidence "
+                        f"{tampered}")
             previous = f.status
             f.status_history.append({"from": previous, "to": new_status.value,
                 "reason": reason, "at": datetime.now(timezone.utc).isoformat()})
@@ -226,10 +238,13 @@ class FindingsStore:
         return True
 
     def set_evidence_tag(self, finding_id: str, tag: EvidenceTag,
-                         reason: str = "") -> bool:
-        """Set a finding's evidence tag (e.g. promote to 'demonstrated' after
-        a passing verification gate). Locked + custody-logged like the other
-        mutators; a downgrade is as legitimate as a promotion."""
+                         reason: str = "", verified: bool = False) -> bool:
+        """Set a finding's evidence tag. Locked + custody-logged like the other
+        mutators; a downgrade is as legitimate as a promotion.
+
+        Promotion to 'demonstrated' requires ``verified=True`` — the caller
+        asserting a verification gate passed (e.g. three_gate). This keeps
+        'demonstrated' a code-enforced claim, not a label any caller can set."""
         with engagement_lock(self.state_dir.parent):
             self._load()
             f = self._findings.get(finding_id)
@@ -238,6 +253,11 @@ class FindingsStore:
             previous = f.evidence_tag
             if previous == tag.value:
                 return True
+            if tag == EvidenceTag.DEMONSTRATED and not verified:
+                raise ValueError(
+                    f"Cannot set {finding_id} to 'demonstrated' without a "
+                    f"passing verification (pass verified=True from a gate "
+                    f"such as three_gate)")
             f.evidence_tag = tag.value
             f.updated_at = datetime.now(timezone.utc).isoformat()
             self._save()
