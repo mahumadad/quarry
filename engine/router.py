@@ -45,7 +45,8 @@ class Router:
         except ValueError:
             return None
 
-    def get_hunt_priority(self, coverage_gaps: list[dict], brain_suggestions: list[dict]) -> list[str]:
+    def get_hunt_priority(self, coverage_gaps: list[dict], brain_suggestions: list[dict],
+                          observation: str = "") -> list[str]:
         skills = self.get_phase_skills("hunting")
         gaps = {g.get("vuln_class", "") for g in coverage_gaps}
         suggestions = {s.get("vuln_class", "") for s in brain_suggestions}
@@ -59,11 +60,20 @@ class Router:
             else:
                 rest.append(skill)
         # Precedence stays (brain suggestions, then coverage gaps, then the
-        # rest); within each bucket, hunt the higher-yield classes first.
-        by_weight = lambda s: -class_weight(s.split("/")[-1])  # noqa: E731
-        return (sorted(suggested, key=by_weight)
-                + sorted(gapped, key=by_weight)
-                + sorted(rest, key=by_weight))
+        # rest). Within each bucket, hunt the higher-yield classes first; when
+        # an observation is given, lexical relevance to it ranks ahead of raw
+        # weight, so the class the operator is actually looking at leads. No
+        # observation => pure weight order, unchanged.
+        if observation:
+            from .skill_route import score_map
+            scores = score_map(observation, [s.split("/")[-1] for s in skills])
+            rank = lambda s: (-scores.get(s.split("/")[-1], 0.0),  # noqa: E731
+                              -class_weight(s.split("/")[-1]), s)
+        else:
+            rank = lambda s: (-class_weight(s.split("/")[-1]),)  # noqa: E731
+        return (sorted(suggested, key=rank)
+                + sorted(gapped, key=rank)
+                + sorted(rest, key=rank))
 
     def skip_skill(self, skill: str, exhausted_classes: set[str]) -> bool:
         return skill.split("/")[-1] in exhausted_classes

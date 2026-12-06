@@ -1,0 +1,12 @@
+{"observation": "user parameter is reflected verbatim into a Set-Cookie response header, injecting %0d%0a causes HTTP response splitting", "expect": "crlf-injection"}
+{"observation": "after login the app redirects to a returnUrl / redirect_uri that is never validated and can point to an external attacker domain", "expect": "open-redirect"}
+{"observation": "the server fetches a URL supplied by the client; I tried pointing it at the 169.254.169.254 cloud metadata service for server-side request forgery", "expect": "ssrf"}
+{"observation": "the search field throws a SQL error; union select and blind boolean payloads work, confirmed with sqlmap", "expect": "sqli"}
+{"observation": "an XML upload is parsed with a DOCTYPE and a SYSTEM external entity, billion laughs expansion is accepted", "expect": "xxe"}
+{"observation": "changing the numeric object id in the request returns another user's record, classic BOLA horizontal access", "expect": "idor"}
+{"observation": "the JWT is accepted with alg none and is vulnerable to hs256 to rs256 key confusion with a weak secret", "expect": "jwt"}
+{"observation": "the GraphQL endpoint has introspection enabled and allows query batching with deep nested query depth", "expect": "graphql"}
+{"observation": "a template input renders {{7*7}} as 49, looks like jinja2 server-side template injection", "expect": "ssti"}
+{"observation": "merging user supplied JSON pollutes __proto__ and the object constructor prototype", "expect": "prototype-pollution"}
+{"observation": "cross-site websocket hijacking: the ws upgrade handshake does not validate the origin header, CSWSH", "expect": "websocket"}
+{"observation": "concurrent requests let a coupon be redeemed twice, a TOCTOU double spend race condition", "expect": "race-condition"}
